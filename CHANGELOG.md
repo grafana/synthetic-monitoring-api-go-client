@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.21.2](https://github.com/grafana/synthetic-monitoring-api-go-client/compare/v0.21.1...v0.21.2) (2026-12-01)
+
+
+### Miscellaneous Chores
+
+* unify CODEOWNERS to @grafana/synthetic-monitoring-dev ([#591](https://github.com/grafana/synthetic-monitoring-api-go-client/issues/591)) ([f7b0768](https://github.com/grafana/synthetic-monitoring-api-go-client/commit/f7b0768073785a3b7adeaa9cfcf204a0948a47bd))
+* Update ghcr.io/grafana/grafana-build-tools Docker tag to v2.2.0 ([#590](https://github.com/grafana/synthetic-monitoring-api-go-client/issues/590)) ([82d8848](https://github.com/grafana/synthetic-monitoring-api-go-client/commit/82d88485a5d18c4e4236af966f6af115c66ede34))
+
 ## [0.21.1](https://github.com/grafana/synthetic-monitoring-api-go-client/compare/v0.21.0...v0.21.1) (2026-11-17)
 
 
