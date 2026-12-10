@@ -4,4 +4,4 @@
 # and a shell script. This is achieved by using the `VAR=value` syntax, which
 # is valid in both Makefile and shell.
 
-GBT_IMAGE=ghcr.io/grafana/grafana-build-tools:v2.2.0@sha256:74c369569e4b2faf9b2f704694be7bad381b2e9c4694ee9be68e3bb88234ef56
+GBT_IMAGE=ghcr.io/grafana/grafana-build-tools:v2.2.1@sha256:be3dc3097624417d507867662e19ded22fb0cfa198607fa67a0c8b089a05e0ac
