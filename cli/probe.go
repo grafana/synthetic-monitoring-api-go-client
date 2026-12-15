@@ -121,6 +121,18 @@ func GetProbeCommands(c ProbesClient) cli.Commands {
 type ProbesClient ServiceClient
 
 func (c ProbesClient) listProbes(ctx *cli.Context) error {
+	var opts []smapi.ListOption
+
+	if ctx.IsSet("page-size") {
+		opts = append(opts, smapi.WithPageSize(ctx.Int("page-size")))
+
+		// Reject bad input before building the client, which can
+		// authenticate and so has side effects.
+		if err := smapi.ValidateListOptions(opts...); err != nil {
+			return err
+		}
+	}
+
 	smClient, cleanup, err := c.ClientBuilder(ctx)
 	if err != nil {
 		return err
@@ -132,7 +144,10 @@ func (c ProbesClient) listProbes(ctx *cli.Context) error {
 	if ctx.IsSet("page-size") {
 		// Collect every page first so a failure part way through does not
 		// leave half a table or half a JSON array on the output.
-		for probe, err := range smClient.ProbesIter(ctx.Context, smapi.WithPageSize(ctx.Int("page-size"))) {
+		// Not nil, so that no results are printed as [] and not null.
+		probes = []sm.Probe{}
+
+		for probe, err := range smClient.ProbesIter(ctx.Context, opts...) {
 			if err != nil {
 				return fmt.Errorf("listing probes: %w", err)
 			}

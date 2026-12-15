@@ -20,13 +20,18 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-const labelFlag = "--label"
+const (
+	labelFlag    = "--label"
+	pageSizeFlag = "--page-size"
+	checkCmd     = "check"
+)
 
 // listServer fakes the check and probe list endpoints. Like the real API, it
 // returns the paginated envelope only when page_size is present and a bare
 // array otherwise. Page i is returned for the cursor "c<i>".
 type listServer struct {
 	url     string
+	builds  int // calls to the client builder, which authenticates in real use
 	mu      sync.Mutex
 	queries []url.Values
 
@@ -59,7 +64,7 @@ func (s *listServer) handler(w http.ResponseWriter, r *http.Request) {
 		n = len(s.checkPages)
 		items = func(i int) any { return s.checkPages[i] }
 
-		var flat []model.Check
+		flat := []model.Check{}
 		for _, p := range s.checkPages {
 			flat = append(flat, p...)
 		}
@@ -70,7 +75,7 @@ func (s *listServer) handler(w http.ResponseWriter, r *http.Request) {
 		n = len(s.probePages)
 		items = func(i int) any { return s.probePages[i] }
 
-		var flat []sm.Probe
+		flat := []sm.Probe{}
 		for _, p := range s.probePages {
 			flat = append(flat, p...)
 		}
@@ -154,6 +159,8 @@ func (s *listServer) run(t *testing.T, args ...string) (string, error) {
 	var out bytes.Buffer
 
 	newClient := func(*cli.Context) (*smapi.Client, func(context.Context) error, error) {
+		s.builds++
+
 		return smapi.NewClient(s.url, "token", nil), func(context.Context) error { return nil }, nil
 	}
 
@@ -182,7 +189,7 @@ func (s *listServer) run(t *testing.T, args ...string) (string, error) {
 		Writer: &out,
 		Flags:  []cli.Flag{&cli.BoolFlag{Name: "json"}},
 		Commands: cli.Commands{
-			{Name: "check", Subcommands: smCli.GetCheckCommands(smCli.ChecksClient(svc))},
+			{Name: checkCmd, Subcommands: smCli.GetCheckCommands(smCli.ChecksClient(svc))},
 			{Name: "probe", Subcommands: smCli.GetProbeCommands(smCli.ProbesClient(svc))},
 		},
 	}
@@ -195,7 +202,7 @@ func (s *listServer) run(t *testing.T, args ...string) (string, error) {
 func TestCheckListWithoutNewFlagsKeepsLegacyRequest(t *testing.T) {
 	s := newListServer(t)
 
-	out, err := s.run(t, "check", "list")
+	out, err := s.run(t, checkCmd, "list")
 	require.NoError(t, err)
 
 	reqs := s.requests()
@@ -209,7 +216,7 @@ func TestCheckListWithoutNewFlagsKeepsLegacyRequest(t *testing.T) {
 func TestCheckListLegacyJSONIsBareArray(t *testing.T) {
 	s := newListServer(t)
 
-	out, err := s.run(t, "--json", "check", "list")
+	out, err := s.run(t, "--json", checkCmd, "list")
 	require.NoError(t, err)
 
 	var checks []model.Check
@@ -244,7 +251,7 @@ func TestCheckListFlagsMapToQuery(t *testing.T) {
 			expected: url.Values{"label": {"env=prod", "team=sm"}},
 		},
 		"page size alone": {
-			args:     []string{"--page-size", "7"},
+			args:     []string{pageSizeFlag, "7"},
 			expected: url.Values{},
 		},
 	}
@@ -253,7 +260,7 @@ func TestCheckListFlagsMapToQuery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newListServer(t)
 
-			_, err := s.run(t, append([]string{"check", "list"}, tc.args...)...)
+			_, err := s.run(t, append([]string{checkCmd, "list"}, tc.args...)...)
 			require.NoError(t, err)
 
 			reqs := s.requests()
@@ -271,7 +278,7 @@ func TestCheckListFlagsMapToQuery(t *testing.T) {
 func TestCheckListPageSizeIsSent(t *testing.T) {
 	s := newListServer(t)
 
-	_, err := s.run(t, "check", "list", "--page-size", "7")
+	_, err := s.run(t, checkCmd, "list", pageSizeFlag, "7")
 	require.NoError(t, err)
 
 	for _, q := range s.requests() {
@@ -282,7 +289,7 @@ func TestCheckListPageSizeIsSent(t *testing.T) {
 func TestCheckListFiltersWalkAllPages(t *testing.T) {
 	s := newListServer(t)
 
-	out, err := s.run(t, "check", "list", "--search", "x", "--page-size", "2")
+	out, err := s.run(t, checkCmd, "list", "--search", "x", pageSizeFlag, "2")
 	require.NoError(t, err)
 
 	reqs := s.requests()
@@ -298,7 +305,7 @@ func TestCheckListFiltersWalkAllPages(t *testing.T) {
 func TestCheckListFiltersJSONIsBareArray(t *testing.T) {
 	s := newListServer(t)
 
-	out, err := s.run(t, "--json", "check", "list", "--search", "x")
+	out, err := s.run(t, "--json", checkCmd, "list", "--search", "x")
 	require.NoError(t, err)
 
 	var checks []model.Check
@@ -310,8 +317,8 @@ func TestCheckListFiltersJSONIsBareArray(t *testing.T) {
 func TestCheckListRejectsInvalidFlagsWithoutRequest(t *testing.T) {
 	testCases := map[string][]string{
 		"min above max":      {"--min-frequency", "1m", "--max-frequency", "1s"},
-		"page size zero":     {"--page-size", "0"},
-		"page size negative": {"--page-size", "-1"},
+		"page size zero":     {pageSizeFlag, "0"},
+		"page size negative": {pageSizeFlag, "-1"},
 		"label without =":    {labelFlag, "env"},
 		"empty label name":   {labelFlag, "=v"},
 	}
@@ -320,7 +327,7 @@ func TestCheckListRejectsInvalidFlagsWithoutRequest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newListServer(t)
 
-			_, err := s.run(t, append([]string{"check", "list"}, args...)...)
+			_, err := s.run(t, append([]string{checkCmd, "list"}, args...)...)
 			require.Error(t, err)
 			require.Empty(t, s.requests(), "request must not be sent")
 		})
@@ -330,7 +337,7 @@ func TestCheckListRejectsInvalidFlagsWithoutRequest(t *testing.T) {
 func TestCheckListInvalidOptionsAreTyped(t *testing.T) {
 	s := newListServer(t)
 
-	_, err := s.run(t, "check", "list", "--min-frequency", "1m", "--max-frequency", "1s")
+	_, err := s.run(t, checkCmd, "list", "--min-frequency", "1m", "--max-frequency", "1s")
 	require.ErrorIs(t, err, smapi.ErrInvalidListOptions)
 }
 
@@ -341,12 +348,12 @@ func TestCheckListIncludeAlertsCannotBeCombined(t *testing.T) {
 		{"--min-frequency", "1s"},
 		{"--max-frequency", "1m"},
 		{labelFlag, "a=b"},
-		{"--page-size", "5"},
+		{pageSizeFlag, "5"},
 	} {
 		t.Run(extra[0], func(t *testing.T) {
 			s := newListServer(t)
 
-			_, err := s.run(t, append([]string{"check", "list", "--include-alerts"}, extra...)...)
+			_, err := s.run(t, append([]string{checkCmd, "list", "--include-alerts"}, extra...)...)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "include-alerts")
 			require.Empty(t, s.requests())
@@ -369,7 +376,7 @@ func TestProbeListWithoutFlagsKeepsLegacyRequest(t *testing.T) {
 func TestProbeListPageSizeWalksAllPages(t *testing.T) {
 	s := newListServer(t)
 
-	out, err := s.run(t, "--json", "probe", "list", "--page-size", "2")
+	out, err := s.run(t, "--json", "probe", "list", pageSizeFlag, "2")
 	require.NoError(t, err)
 
 	reqs := s.requests()
@@ -386,7 +393,59 @@ func TestProbeListPageSizeWalksAllPages(t *testing.T) {
 func TestProbeListRejectsInvalidPageSize(t *testing.T) {
 	s := newListServer(t)
 
-	_, err := s.run(t, "probe", "list", "--page-size", "0")
+	_, err := s.run(t, "probe", "list", pageSizeFlag, "0")
 	require.Error(t, err)
 	require.Empty(t, s.requests())
+}
+
+func TestListJSONOfNothingIsAnEmptyArray(t *testing.T) {
+	for name, args := range map[string][]string{
+		"check legacy":   {checkCmd, "list"},
+		"check filtered": {checkCmd, "list", "--search", "nothing"},
+		"probe legacy":   {"probe", "list"},
+		"probe paged":    {"probe", "list", pageSizeFlag, "5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newListServer(t)
+			s.checkPages = [][]model.Check{{}}
+			s.probePages = [][]sm.Probe{{}}
+
+			out, err := s.run(t, append([]string{"--json"}, args...)...)
+			require.NoError(t, err)
+			require.JSONEq(t, "[]", out, "a script expecting an array must get one")
+		})
+	}
+}
+
+func TestListInvalidOptionsAreRejectedBeforeAuthenticating(t *testing.T) {
+	// The client builder installs a token when none is configured, so
+	// anything it does has side effects.
+	for name, args := range map[string][]string{
+		"page size":      {checkCmd, "list", pageSizeFlag, "0"},
+		"frequency":      {checkCmd, "list", "--min-frequency", "1m", "--max-frequency", "1s"},
+		"empty label":    {checkCmd, "list", labelFlag, "=v"},
+		"label format":   {checkCmd, "list", labelFlag, "env"},
+		"include alerts": {checkCmd, "list", "--include-alerts", "--search", "x"},
+		"probe page":     {"probe", "list", pageSizeFlag, "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newListServer(t)
+
+			_, err := s.run(t, args...)
+			require.Error(t, err)
+			require.Zero(t, s.builds, "the client must not be built for invalid input")
+			require.Empty(t, s.requests())
+		})
+	}
+}
+
+func TestCheckListLabelValuesMayContainCommas(t *testing.T) {
+	s := newListServer(t)
+
+	_, err := s.run(t, checkCmd, "list", labelFlag, "env=a,b", labelFlag, "team=sm")
+	require.NoError(t, err)
+
+	reqs := s.requests()
+	require.NotEmpty(t, reqs)
+	require.Equal(t, []string{"env=a,b", "team=sm"}, reqs[0]["label"], "label values are not split on commas")
 }

@@ -88,9 +88,10 @@ func GetCheckCommands(cc ChecksClient) cli.Commands {
 					Name:  "max-frequency",
 					Usage: "only list checks with a frequency of at most this, for example 5m",
 				},
-				&cli.StringSliceFlag{
+				&cli.GenericFlag{
 					Name:  "label",
 					Usage: "only list checks with this label, as name=value; can be repeated (at most 10)",
+					Value: &labelFilters{},
 				},
 				&cli.IntFlag{
 					Name:  "page-size",
@@ -330,6 +331,25 @@ func GetCheckCommands(cc ChecksClient) cli.Commands {
 
 type ChecksClient ServiceClient
 
+// labelFilters collects the values of a repeatable flag without splitting them
+// on commas, which cli.StringSliceFlag would do. Label values may contain
+// commas.
+type labelFilters []string
+
+func (l *labelFilters) Set(value string) error {
+	*l = append(*l, value)
+
+	return nil
+}
+
+func (l *labelFilters) String() string {
+	if l == nil {
+		return ""
+	}
+
+	return strings.Join(*l, ", ")
+}
+
 // checkListFlags are the flags of "check list" that select the paginated,
 // filtered API call. When none of them is set the legacy call is used, so the
 // request and the output are the same as before they existed.
@@ -375,13 +395,24 @@ func checkListOptions(ctx *cli.Context) ([]smapi.CheckListOption, bool, error) {
 		opts = append(opts, smapi.WithMaxFrequency(ctx.Duration("max-frequency")))
 	}
 
-	for _, l := range ctx.StringSlice("label") {
+	var labels labelFilters
+	if v, ok := ctx.Generic("label").(*labelFilters); ok && v != nil {
+		labels = *v
+	}
+
+	for _, l := range labels {
 		name, value, ok := strings.Cut(l, "=")
 		if !ok {
 			return nil, false, fmt.Errorf("%w: label %q must be name=value", smapi.ErrInvalidListOptions, l)
 		}
 
 		opts = append(opts, smapi.WithLabel(name, value))
+	}
+
+	// Reject bad input before the caller builds the client, which can
+	// authenticate and so has side effects.
+	if err := smapi.ValidateCheckListOptions(opts...); err != nil {
+		return nil, false, err
 	}
 
 	return opts, true, nil
@@ -419,7 +450,8 @@ func (c ChecksClient) checkList(ctx *cli.Context) error {
 func (c ChecksClient) listAndPrintCheckPages(ctx *cli.Context, smClient *smapi.Client, opts []smapi.CheckListOption) error {
 	// Collect every page first so a failure part way through does not leave
 	// half a table or half a JSON array on the output.
-	var checks []model.Check
+	// Not nil, so that no results are printed as [] and not null.
+	checks := []model.Check{}
 
 	for check, err := range smClient.ChecksIter(ctx.Context, opts...) {
 		if err != nil {
