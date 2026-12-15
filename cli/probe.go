@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sm "github.com/grafana/synthetic-monitoring-agent/pkg/pb/synthetic_monitoring"
+	smapi "github.com/grafana/synthetic-monitoring-api-go-client"
 	"github.com/urfave/cli/v2"
 )
 
@@ -20,6 +21,12 @@ func GetProbeCommands(c ProbesClient) cli.Commands {
 			Name:   "list",
 			Usage:  "list Synthetic Monitoring probes",
 			Action: c.listProbes,
+			Flags: []cli.Flag{
+				&cli.IntFlag{
+					Name:  "page-size",
+					Usage: "number of probes to request per page; all pages are listed",
+				},
+			},
 		},
 		&cli.Command{
 			Name: "add",
@@ -120,9 +127,23 @@ func (c ProbesClient) listProbes(ctx *cli.Context) error {
 	}
 	defer func() { _ = cleanup(ctx.Context) }()
 
-	probes, err := smClient.ListProbes(ctx.Context)
-	if err != nil {
-		return fmt.Errorf("listing probes: %w", err)
+	var probes []sm.Probe
+
+	if ctx.IsSet("page-size") {
+		// Collect every page first so a failure part way through does not
+		// leave half a table or half a JSON array on the output.
+		for probe, err := range smClient.ProbesIter(ctx.Context, smapi.WithPageSize(ctx.Int("page-size"))) {
+			if err != nil {
+				return fmt.Errorf("listing probes: %w", err)
+			}
+
+			probes = append(probes, probe)
+		}
+	} else {
+		probes, err = smClient.ListProbes(ctx.Context)
+		if err != nil {
+			return fmt.Errorf("listing probes: %w", err)
+		}
 	}
 
 	jsonWriter := c.JsonWriterBuilder(ctx)

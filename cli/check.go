@@ -68,9 +68,33 @@ func GetCheckCommands(cc ChecksClient) cli.Commands {
 			Flags: []cli.Flag{
 				&cli.BoolFlag{
 					Name:     "include-alerts",
-					Usage:    "include alerts in the output",
+					Usage:    "include alerts in the output (cannot be combined with the filter and paging flags)",
 					Required: false,
 					Value:    false,
+				},
+				&cli.StringFlag{
+					Name:  "search",
+					Usage: "only list checks matching this text",
+				},
+				&cli.BoolFlag{
+					Name:  "enabled",
+					Usage: "only list enabled checks, or with --enabled=false only disabled ones",
+				},
+				&cli.DurationFlag{
+					Name:  "min-frequency",
+					Usage: "only list checks with a frequency of at least this, for example 10s",
+				},
+				&cli.DurationFlag{
+					Name:  "max-frequency",
+					Usage: "only list checks with a frequency of at most this, for example 5m",
+				},
+				&cli.StringSliceFlag{
+					Name:  "label",
+					Usage: "only list checks with this label, as name=value; can be repeated (at most 10)",
+				},
+				&cli.IntFlag{
+					Name:  "page-size",
+					Usage: "number of checks to request per page; all pages are listed",
 				},
 			},
 		},
@@ -306,18 +330,106 @@ func GetCheckCommands(cc ChecksClient) cli.Commands {
 
 type ChecksClient ServiceClient
 
+// checkListFlags are the flags of "check list" that select the paginated,
+// filtered API call. When none of them is set the legacy call is used, so the
+// request and the output are the same as before they existed.
+var checkListFlags = []string{"search", "enabled", "min-frequency", "max-frequency", "label", "page-size"}
+
+// checkListOptions translates the flags of "check list" into list options. The
+// returned bool reports whether any of the flags was set.
+func checkListOptions(ctx *cli.Context) ([]smapi.CheckListOption, bool, error) {
+	var (
+		opts  []smapi.CheckListOption
+		isSet bool
+	)
+
+	for _, name := range checkListFlags {
+		if ctx.IsSet(name) {
+			isSet = true
+
+			break
+		}
+	}
+
+	if !isSet {
+		return nil, false, nil
+	}
+
+	if ctx.IsSet("page-size") {
+		opts = append(opts, smapi.WithPageSize(ctx.Int("page-size")))
+	}
+
+	if ctx.IsSet("search") {
+		opts = append(opts, smapi.WithSearch(ctx.String("search")))
+	}
+
+	if ctx.IsSet("enabled") {
+		opts = append(opts, smapi.WithEnabled(ctx.Bool("enabled")))
+	}
+
+	if ctx.IsSet("min-frequency") {
+		opts = append(opts, smapi.WithMinFrequency(ctx.Duration("min-frequency")))
+	}
+
+	if ctx.IsSet("max-frequency") {
+		opts = append(opts, smapi.WithMaxFrequency(ctx.Duration("max-frequency")))
+	}
+
+	for _, l := range ctx.StringSlice("label") {
+		name, value, ok := strings.Cut(l, "=")
+		if !ok {
+			return nil, false, fmt.Errorf("%w: label %q must be name=value", smapi.ErrInvalidListOptions, l)
+		}
+
+		opts = append(opts, smapi.WithLabel(name, value))
+	}
+
+	return opts, true, nil
+}
+
 func (c ChecksClient) checkList(ctx *cli.Context) error {
+	opts, paginated, err := checkListOptions(ctx)
+	if err != nil {
+		return err
+	}
+
+	includeAlerts := ctx.Bool("include-alerts")
+
+	if includeAlerts && paginated {
+		return fmt.Errorf("--include-alerts cannot be combined with --%s", strings.Join(checkListFlags, ", --"))
+	}
+
 	smClient, cleanup, err := c.ClientBuilder(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = cleanup(ctx.Context) }()
 
-	if includeAlerts := ctx.Bool("include-alerts"); includeAlerts {
+	if includeAlerts {
 		return c.listAndPrintChecksWithAlerts(ctx, smClient)
 	}
 
+	if paginated {
+		return c.listAndPrintCheckPages(ctx, smClient, opts)
+	}
+
 	return c.listAndPrintChecks(ctx, smClient)
+}
+
+func (c ChecksClient) listAndPrintCheckPages(ctx *cli.Context, smClient *smapi.Client, opts []smapi.CheckListOption) error {
+	// Collect every page first so a failure part way through does not leave
+	// half a table or half a JSON array on the output.
+	var checks []model.Check
+
+	for check, err := range smClient.ChecksIter(ctx.Context, opts...) {
+		if err != nil {
+			return fmt.Errorf("listing checks: %w", err)
+		}
+
+		checks = append(checks, check)
+	}
+
+	return c.printChecks(ctx, checks)
 }
 
 func (c ChecksClient) listAndPrintChecks(ctx *cli.Context, smClient *smapi.Client) error {
@@ -326,6 +438,10 @@ func (c ChecksClient) listAndPrintChecks(ctx *cli.Context, smClient *smapi.Clien
 		return fmt.Errorf("listing checks: %w", err)
 	}
 
+	return c.printChecks(ctx, checks)
+}
+
+func (c ChecksClient) printChecks(ctx *cli.Context, checks []model.Check) error {
 	jsonWriter := c.JsonWriterBuilder(ctx)
 
 	if done, err := jsonWriter(checks, "marshaling checks"); err != nil || done {
