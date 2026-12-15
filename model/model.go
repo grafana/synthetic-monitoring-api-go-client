@@ -3,6 +3,8 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/grafana/synthetic-monitoring-agent/pkg/pb/synthetic_monitoring"
 )
@@ -50,6 +52,38 @@ type TokenRefreshResponse struct {
 type TokenValidateResponse struct {
 	Msg     string `json:"msg,omitempty"`
 	IsValid bool   `json:"isValid"`
+}
+
+// TokenInfo describes one access token of the tenant. It never contains the
+// token secret.
+//
+// Created and LastUsed are Unix seconds, as sent by the API; use CreatedAt and
+// LastUsedAt for time.Time values.
+type TokenInfo struct {
+	ID       string  `json:"id"`
+	Created  float64 `json:"created"`
+	LastUsed float64 `json:"lastUsed"`
+}
+
+// CreatedAt returns the time the token was created.
+func (t TokenInfo) CreatedAt() time.Time {
+	return unixSeconds(t.Created)
+}
+
+// LastUsedAt returns the time the token was last used. It is the zero
+// time.Time if the token has never been used.
+func (t TokenInfo) LastUsedAt() time.Time {
+	return unixSeconds(t.LastUsed)
+}
+
+func unixSeconds(s float64) time.Time {
+	if s == 0 {
+		return time.Time{}
+	}
+
+	sec, frac := math.Modf(s)
+
+	return time.Unix(int64(sec), int64(frac*float64(time.Second)))
 }
 
 type TenantDescription struct {
