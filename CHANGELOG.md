@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.4](https://github.com/grafana/synthetic-monitoring-api-go-client/compare/v0.21.3...v0.21.4) (2026-12-15)
+
+
+### Miscellaneous Chores
+
+* Update module golang.org/x/net to v0.64.0 [SECURITY] ([#595](https://github.com/grafana/synthetic-monitoring-api-go-client/issues/595)) ([ba02842](https://github.com/grafana/synthetic-monitoring-api-go-client/commit/ba02842b96e11f44fe0af9b1776f945ef09452b9))
+
 ## [0.21.3](https://github.com/grafana/synthetic-monitoring-api-go-client/compare/v0.21.2...v0.21.3) (2026-12-10)
 
 
