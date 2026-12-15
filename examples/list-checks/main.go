@@ -64,9 +64,7 @@ const checkListTempl = `Id	Job	Target	Enabled	Number of probes
 func listChecks(ctx context.Context, client *smapi.Client, w io.Writer) error {
 	// ChecksIter reads the checks one page at a time and stops at the first
 	// error. Options such as smapi.WithSearch or smapi.WithEnabled(true) can be
-	// passed to filter on the server. The paginated API is available in
-	// recent versions of the Synthetic Monitoring API; for older servers use
-	// client.ListChecks(ctx).
+	// passed to filter on the server.
 	var checks []model.Check
 
 	for check, err := range client.ChecksIter(ctx) {
