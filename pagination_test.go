@@ -266,3 +266,27 @@ func TestInvalidListOptionsMessageNamesProblem(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "cursor"), "error should say what is wrong: %v", err)
 }
+
+func TestValidateCheckListOptions(t *testing.T) {
+	require.NoError(t, ValidateCheckListOptions())
+	require.NoError(t, ValidateCheckListOptions(WithPageSize(5), WithSearch("x"), WithLabel("a", "b")))
+
+	for name, opts := range map[string][]CheckListOption{
+		"page size":      {WithPageSize(0)},
+		"direction":      {WithDirection(DirectionBefore)},
+		"frequency":      {WithMinFrequency(time.Minute), WithMaxFrequency(time.Second)},
+		"empty label":    {WithLabel("", "v")},
+		"negative freq.": {WithMaxFrequency(-time.Second)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, ValidateCheckListOptions(opts...), ErrInvalidListOptions)
+		})
+	}
+}
+
+func TestValidateListOptions(t *testing.T) {
+	require.NoError(t, ValidateListOptions())
+	require.NoError(t, ValidateListOptions(WithPageSize(5), WithCursor("c")))
+	require.ErrorIs(t, ValidateListOptions(WithPageSize(-1)), ErrInvalidListOptions)
+	require.ErrorIs(t, ValidateListOptions(WithDirection(DirectionBefore)), ErrInvalidListOptions)
+}

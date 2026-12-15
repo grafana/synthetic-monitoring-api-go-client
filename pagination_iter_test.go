@@ -318,3 +318,84 @@ func TestProbesIterInvalidOptions(t *testing.T) {
 	require.ErrorIs(t, errs[0], ErrInvalidListOptions)
 	require.Empty(t, srv.requests())
 }
+
+func collectCheckIDs(t *testing.T, seq func(yield func(model.Check, error) bool)) []int64 {
+	t.Helper()
+
+	var ids []int64
+
+	for check, err := range seq {
+		require.NoError(t, err)
+
+		ids = append(ids, check.Id)
+	}
+
+	return ids
+}
+
+func TestChecksIterCanBeRangedTwice(t *testing.T) {
+	testCases := map[string][]CheckListOption{
+		"from the start":  {WithPageSize(2)},
+		"from the cursor": {WithPageSize(2), WithCursor("c1")},
+	}
+
+	for name, opts := range testCases {
+		t.Run(name, func(t *testing.T) {
+			c, srv := newPagedServer(t, "/api/v1/check/list", checkPages(), 0)
+
+			seq := c.ChecksIter(testCtx(t), opts...)
+
+			first := collectCheckIDs(t, seq)
+			second := collectCheckIDs(t, seq)
+
+			require.NotEmpty(t, first)
+			require.Equal(t, first, second, "every range walks the same pages")
+
+			reqs := srv.requests()
+			require.Equal(t, reqs[:len(reqs)/2], reqs[len(reqs)/2:], "and sends the same requests")
+		})
+	}
+}
+
+func TestChecksIterConcurrentRanges(t *testing.T) {
+	c, _ := newPagedServer(t, "/api/v1/check/list", checkPages(), 0)
+
+	seq := c.ChecksIter(testCtx(t), WithPageSize(2), WithLabel("a", "b"))
+
+	var wg sync.WaitGroup
+
+	results := make([][]int64, 4)
+
+	for i := range results {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			for check, err := range seq {
+				if err == nil {
+					results[i] = append(results[i], check.Id)
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+
+	for _, ids := range results {
+		require.Equal(t, []int64{1, 2, 3, 4, 5}, ids)
+	}
+}
+
+func TestIterInvalidOptionsTwiceIsStable(t *testing.T) {
+	// validate must not write into state shared between ranges.
+	c, _ := newPagedServer(t, "/api/v1/check/list", checkPages(), 0)
+
+	seq := c.ChecksIter(testCtx(t), WithPageSize(0), WithDirection(DirectionBefore))
+
+	for range 2 {
+		for _, err := range seq {
+			require.ErrorIs(t, err, ErrInvalidListOptions)
+		}
+	}
+}

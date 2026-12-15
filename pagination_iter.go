@@ -57,11 +57,16 @@ func (h *Client) TokensIter(ctx context.Context, opts ...ListOption) iter.Seq2[m
 	return iterate[model.TokenInfo](ctx, h, &p, "/token/list", "sending token list request", "token list request")
 }
 
-// iterate walks the pages of a list endpoint. params is owned by the
-// iterator: its cursor is advanced as pages are read.
-func iterate[T any](ctx context.Context, h *Client, p *listParams, path, sendAction, validateAction string) iter.Seq2[T, error] {
+// iterate walks the pages of a list endpoint. start holds the options of the
+// iterator and is never modified: every walk works on its own copy, so the
+// iterator can be ranged over more than once, or concurrently, and each walk
+// begins at the starting cursor.
+func iterate[T any](ctx context.Context, h *Client, start *listParams, path, sendAction, validateAction string) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		var zero T
+
+		p := new(listParams)
+		*p = *start
 
 		if err := h.requireAuthToken(); err != nil {
 			yield(zero, err)
