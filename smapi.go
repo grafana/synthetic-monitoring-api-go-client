@@ -267,6 +267,37 @@ func (h *Client) ValidateToken(ctx context.Context) error {
 	return nil
 }
 
+// ListTokensPage returns one page of the access tokens of the authenticated
+// tenant, most recently created first. The token secrets are never returned.
+// Use Page.NextCursor with WithCursor to read the following page, or
+// TokensIter to walk all of them.
+//
+// Unlike the check and probe list calls, the API always paginates this
+// endpoint.
+func (h *Client) ListTokensPage(ctx context.Context, opts ...ListOption) (*TokenPage, error) {
+	if err := h.requireAuthToken(); err != nil {
+		return nil, err
+	}
+
+	query, err := buildProbeListQuery(opts)
+	if err != nil {
+		return nil, fmt.Errorf("token list request: %w", err)
+	}
+
+	resp, err := h.Get(ctx, "/token/list?"+query, true, nil)
+	if err != nil {
+		return nil, fmt.Errorf("sending token list request: %w", err)
+	}
+
+	var result TokenPage
+
+	if err := ValidateResponse("token list request", resp, &result); err != nil {
+		return nil, err
+	}
+
+	return &result, nil
+}
+
 // AddProbe is used to create a new Synthetic Monitoring probe.
 //
 // The return value includes the assigned probe ID as well as the access token
