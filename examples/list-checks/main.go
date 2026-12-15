@@ -12,6 +12,7 @@ import (
 	"text/template"
 
 	smapi "github.com/grafana/synthetic-monitoring-api-go-client"
+	"github.com/grafana/synthetic-monitoring-api-go-client/model"
 )
 
 type config struct {
@@ -61,9 +62,17 @@ const checkListTempl = `Id	Job	Target	Enabled	Number of probes
 {{end}}`
 
 func listChecks(ctx context.Context, client *smapi.Client, w io.Writer) error {
-	checks, err := client.ListChecks(ctx)
-	if err != nil {
-		return fmt.Errorf("cannot list checks: %w", err)
+	// ChecksIter reads the checks one page at a time and stops at the first
+	// error. Options such as smapi.WithSearch or smapi.WithEnabled(true) can be
+	// passed to filter on the server.
+	var checks []model.Check
+
+	for check, err := range client.ChecksIter(ctx) {
+		if err != nil {
+			return fmt.Errorf("cannot list checks: %w", err)
+		}
+
+		checks = append(checks, check)
 	}
 
 	tw := tabwriter.NewWriter(w, 8, 8, 8, ' ', 0)
@@ -75,8 +84,7 @@ func listChecks(ctx context.Context, client *smapi.Client, w io.Writer) error {
 		return err
 	}
 
-	err = tw.Flush()
-	if err != nil {
+	if err := tw.Flush(); err != nil {
 		return fmt.Errorf("error writing check list: %w", err)
 	}
 
