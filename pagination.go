@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -200,7 +201,9 @@ func WithLabel(name, value string) CheckListOption {
 
 // validate reports problems the API would either reject or silently ignore.
 func (p *listParams) validate() error {
-	errs := p.errs
+	// Copy, so appending below can never write into a slice shared with
+	// another walk.
+	errs := slices.Clone(p.errs)
 
 	if p.direction == DirectionBefore && p.cursor == "" {
 		errs = append(errs, errors.New("direction before requires a cursor"))
@@ -289,4 +292,22 @@ func buildProbeListQuery(opts []ListOption) (string, error) {
 	}
 
 	return p.query().Encode(), nil
+}
+
+// ValidateCheckListOptions reports whether opts can be sent to the API, without
+// making a request. The list calls perform the same validation and return the
+// same error; use this to reject bad input before doing anything with side
+// effects, such as authenticating. The error wraps ErrInvalidListOptions.
+func ValidateCheckListOptions(opts ...CheckListOption) error {
+	_, err := buildListQuery(opts)
+
+	return err
+}
+
+// ValidateListOptions is like ValidateCheckListOptions, for the probe and
+// token list calls.
+func ValidateListOptions(opts ...ListOption) error {
+	_, err := buildProbeListQuery(opts)
+
+	return err
 }
