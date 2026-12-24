@@ -397,6 +397,36 @@ func (h *Client) ListProbes(ctx context.Context) ([]synthetic_monitoring.Probe, 
 	return result, nil
 }
 
+// ListProbesPage returns one page of the probes accessible to the
+// authenticated tenant. Use Page.NextCursor with WithCursor to read the
+// following page.
+//
+// Unlike ListProbes, this call always sends a page size, so the response is
+// the paginated envelope.
+func (h *Client) ListProbesPage(ctx context.Context, opts ...ListOption) (*Page[synthetic_monitoring.Probe], error) {
+	if err := h.requireAuthToken(); err != nil {
+		return nil, err
+	}
+
+	query, err := buildProbeListQuery(opts)
+	if err != nil {
+		return nil, fmt.Errorf("probe list request: %w", err)
+	}
+
+	resp, err := h.Get(ctx, "/probe/list?"+query, true, nil)
+	if err != nil {
+		return nil, fmt.Errorf("sending probe list request: %w", err)
+	}
+
+	var result Page[synthetic_monitoring.Probe]
+
+	if err := ValidateResponse("probe list request", resp, &result); err != nil {
+		return nil, err
+	}
+
+	return &result, nil
+}
+
 // AddCheck creates a new Synthetic Monitoring check in the API server.
 //
 // The return value contains the assigned ID.
@@ -503,6 +533,37 @@ func (h *Client) ListChecks(ctx context.Context) ([]model.Check, error) {
 	}
 
 	return result, nil
+}
+
+// ListChecksPage returns one page of the Synthetic Monitoring checks for the
+// authenticated tenant, optionally filtered. Use Page.NextCursor with
+// WithCursor to read the following page, keeping the same filters.
+//
+// Unlike ListChecks, this call always sends a page size, so the response is
+// the paginated envelope. Check alerts cannot be combined with pagination or
+// filters; use ListChecksWithAlerts for those.
+func (h *Client) ListChecksPage(ctx context.Context, opts ...CheckListOption) (*Page[model.Check], error) {
+	if err := h.requireAuthToken(); err != nil {
+		return nil, err
+	}
+
+	query, err := buildListQuery(opts)
+	if err != nil {
+		return nil, fmt.Errorf("check list request: %w", err)
+	}
+
+	resp, err := h.Get(ctx, "/check/list?"+query, true, nil)
+	if err != nil {
+		return nil, fmt.Errorf("sending check list request: %w", err)
+	}
+
+	var result Page[model.Check]
+
+	if err := ValidateResponse("check list request", resp, &result); err != nil {
+		return nil, err
+	}
+
+	return &result, nil
 }
 
 // ListChecksWithAlerts returns the list of Synthetic Monitoring checks for the
